@@ -1,0 +1,31 @@
+name: diag
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: harden-runner (block, tight allowlist incl. stepsecurity telemetry)
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: block
+          disable-sudo: false
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            agent.api.stepsecurity.io:443
+            prod.app-api.stepsecurity.io:443
+      - name: inspect enforcement mechanism
+        run: |
+          echo "== /etc/hosts (harden-runner may redirect blocked domains) =="; tail -8 /etc/hosts
+          echo "== iptables OUTPUT rules (sudo) =="; sudo iptables -L OUTPUT -n 2>/dev/null | head -15 || echo "(no iptables read)"
+          echo "== harden-runner agent process? =="; ps aux | grep -iE "harden|stepsecurit|tetragon" | grep -v grep | head -3 || echo "(none)"
+      - name: allowlisted api.github.com (expect OK)
+        run: curl -sS --max-time 15 -o /dev/null -w "api.github.com -> %{http_code}\n" https://api.github.com
+      - name: NON-allowlisted example.com (expect DENY) — verbose
+        run: |
+          set +e
+          curl -v --max-time 15 -o /dev/null https://example.com 2>/tmp/v; rc=$?
+          echo "curl exit=$rc"
+          grep -iE "Trying|Connected|Could not resolve|Connection refused|timed out|reset" /tmp/v | head -5
+          if [ $rc -eq 0 ]; then echo "VERDICT: ALLOWED (fail-open)"; else echo "VERDICT: DENIED (enforced)"; fi
